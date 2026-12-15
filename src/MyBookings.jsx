@@ -51,11 +51,22 @@ export default function MyBookings({onBookRoom}) {
   const cancelBooking = async (id) => {
     setCancellingId(id);
     setError('');
+    const normalizedReason = reason.trim();
+    if (normalizedReason.length < 5) {
+      setError('Lý do hủy cần ít nhất 5 ký tự');
+      setCancellingId(null);
+      return;
+    }
+    if (normalizedReason.length > 200) {
+      setError('Lý do hủy không được vượt quá 200 ký tự');
+      setCancellingId(null);
+      return;
+    }
     try {
       const response = await fetch(`/api/bookings/${id}/cancel`, {
         method: 'PATCH',
         headers: {'content-type': 'application/json'},
-        body: JSON.stringify({reason}),
+        body: JSON.stringify({reason: normalizedReason}),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -64,7 +75,7 @@ export default function MyBookings({onBookRoom}) {
       setBookings((prev) => prev.filter((item) => item.id !== id));
       setConfirmingId(null);
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof TypeError ? 'Không thể kết nối máy chủ. Vui lòng thử lại.' : err.message);
     } finally {
       setCancellingId(null);
     }
@@ -124,7 +135,7 @@ export default function MyBookings({onBookRoom}) {
 
   return (
     <section className="my-bookings">
-      {error && <p className="error-text">{error}</p>}
+      {error && <p id="booking-error" className="error-text" role="alert">{error}</p>}
       {bookings.length === 0 ? (
         <div className="empty-state">
           <p>Bạn chưa có lịch đặt phòng nào.</p>
@@ -163,7 +174,11 @@ export default function MyBookings({onBookRoom}) {
                           type="button"
                           className="btn-secondary"
                           disabled={cancellingId === booking.id}
-                          onClick={() => setConfirmingId(null)}
+                          onClick={() => {
+                            setConfirmingId(null);
+                            setReason('');
+                            setError('');
+                          }}
                         >
                           Giữ lại
                         </button>
@@ -200,7 +215,17 @@ export default function MyBookings({onBookRoom}) {
                   <div className="booking-edit-form">
                     <label>
                       Lý do hủy
-                      <textarea rows="2" value={reason} onChange={(event) => setReason(event.target.value)} />
+                      <textarea
+                        rows="2"
+                        maxLength={200}
+                        value={reason}
+                        aria-invalid={error === 'Lý do hủy cần ít nhất 5 ký tự' || error === 'Lý do hủy không được vượt quá 200 ký tự'}
+                        aria-describedby={error ? 'booking-error' : undefined}
+                        onChange={(event) => {
+                          setReason(event.target.value);
+                          setError('');
+                        }}
+                      />
                     </label>
                   </div>
                 )}

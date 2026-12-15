@@ -1,13 +1,15 @@
-import {createServer} from 'node:http';
-import {db} from './db.js';
+import { createServer } from "node:http";
+import { db } from "./db.js";
 
 const send = (response, status, body) => {
-  response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+  });
   response.end(JSON.stringify(body));
 };
 
 const readJson = async (request) => {
-  let raw = '';
+  let raw = "";
   for await (const chunk of request) raw += chunk;
   return JSON.parse(raw);
 };
@@ -20,105 +22,148 @@ const BOOKING_SELECT = `
 `;
 
 createServer(async (request, response) => {
-  const url = new URL(request.url, 'http://localhost');
-  if (request.method === 'GET' && url.pathname === '/api/rooms') {
-    return send(response, 200, db.prepare('SELECT * FROM rooms').all());
+  const url = new URL(request.url, "http://localhost");
+  if (request.method === "GET" && url.pathname === "/api/rooms") {
+    return send(response, 200, db.prepare("SELECT * FROM rooms").all());
   }
-  if (request.method === 'GET' && url.pathname === '/api/bookings') {
-    const owner = url.searchParams.get('owner');
+  if (request.method === "GET" && url.pathname === "/api/bookings") {
+    const owner = url.searchParams.get("owner");
     const baseQuery = `${BOOKING_SELECT} WHERE b.cancelled_at IS NULL`;
     const rows = owner
-      ? db.prepare(`${baseQuery} AND b.owner = ? ORDER BY b.date ASC, b.start_time ASC`).all(owner)
+      ? db
+          .prepare(
+            `${baseQuery} AND b.owner = ? ORDER BY b.date ASC, b.start_time ASC`,
+          )
+          .all(owner)
       : db.prepare(`${baseQuery} ORDER BY b.date ASC, b.start_time ASC`).all();
     return send(response, 200, rows);
   }
-  if (request.method === 'POST' && url.pathname === '/api/bookings') {
+  if (request.method === "POST" && url.pathname === "/api/bookings") {
     let body;
     try {
       body = await readJson(request);
     } catch {
-      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+      return send(response, 400, { error: "Thông tin chưa hợp lệ" });
     }
-    const {roomId, owner, title, date, startTime, endTime} = body || {};
-    if (!roomId || !owner || !title || !date || !startTime || !endTime || endTime <= startTime) {
-      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    const { roomId, owner, title, date, startTime, endTime } = body || {};
+    if (
+      !roomId ||
+      !owner ||
+      !title ||
+      !date ||
+      !startTime ||
+      !endTime ||
+      endTime <= startTime
+    ) {
+      return send(response, 400, { error: "Thông tin chưa hợp lệ" });
     }
     const clash = db
-      .prepare('SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND start_time < ? AND end_time > ?')
+      .prepare(
+        "SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND start_time < ? AND end_time > ?",
+      )
       .get(roomId, date, endTime, startTime);
-    if (clash) return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
-    db.prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)').run(
-      roomId, owner, title, date, startTime, endTime,
-    );
-    return send(response, 201, {ok: true});
+    if (clash)
+      return send(response, 409, {
+        error: "Phòng đã có người đặt trong giờ này",
+      });
+    db.prepare(
+      "INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(roomId, owner, title, date, startTime, endTime);
+    return send(response, 201, { ok: true });
   }
   const cancelMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/cancel$/);
-  if (request.method === 'PATCH' && cancelMatch) {
+  if (request.method === "PATCH" && cancelMatch) {
     const id = Number(cancelMatch[1]);
     let body;
     try {
       body = await readJson(request);
     } catch {
-      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+      return send(response, 400, { error: "Thông tin chưa hợp lệ" });
     }
-    const {reason} = body || {};
-    if (!reason || reason.length < 5) {
-      return send(response, 400, {error: 'Lý do hủy cần ít nhất 5 ký tự'});
+    const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 5) {
+      return send(response, 400, { error: "Lý do hủy cần ít nhất 5 ký tự" });
+    }
+    if (reason.length > 200) {
+      return send(response, 400, {
+        error: "Lý do hủy không được vượt quá 200 ký tự",
+      });
     }
     const result = db
-      .prepare('UPDATE bookings SET cancelled_at = ?, cancel_reason = ? WHERE id = ? AND cancelled_at IS NULL')
+      .prepare(
+        "UPDATE bookings SET cancelled_at = ?, cancel_reason = ? WHERE id = ? AND cancelled_at IS NULL",
+      )
       .run(new Date().toISOString(), reason, id);
     if (result.changes === 0) {
-      return send(response, 404, {error: 'Không tìm thấy'});
+      return send(response, 404, { error: "Không tìm thấy" });
     }
-    return send(response, 200, {ok: true});
+    return send(response, 200, { ok: true });
   }
-  const rescheduleMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/reschedule$/);
-  if (request.method === 'PATCH' && rescheduleMatch) {
+  const rescheduleMatch = url.pathname.match(
+    /^\/api\/bookings\/(\d+)\/reschedule$/,
+  );
+  if (request.method === "PATCH" && rescheduleMatch) {
     const id = Number(rescheduleMatch[1]);
     let body;
     try {
       body = await readJson(request);
     } catch {
-      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+      return send(response, 400, { error: "Thông tin chưa hợp lệ" });
     }
-    const {startTime, endTime} = body || {};
+    const { startTime, endTime } = body || {};
     if (!startTime || !endTime || endTime <= startTime) {
-      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+      return send(response, 400, { error: "Thông tin chưa hợp lệ" });
     }
     const existing = db
-      .prepare('SELECT id, room_id, owner, title, date FROM bookings WHERE id = ? AND cancelled_at IS NULL')
+      .prepare(
+        "SELECT id, room_id, owner, title, date FROM bookings WHERE id = ? AND cancelled_at IS NULL",
+      )
       .get(id);
     if (!existing) {
-      return send(response, 404, {error: 'Không tìm thấy'});
+      return send(response, 404, { error: "Không tìm thấy" });
     }
     const clash = db
-      .prepare('SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND id != ? AND start_time < ? AND end_time > ?')
+      .prepare(
+        "SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND id != ? AND start_time < ? AND end_time > ?",
+      )
       .get(existing.room_id, existing.date, id, endTime, startTime);
     if (clash) {
-      return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
+      return send(response, 409, {
+        error: "Phòng đã có người đặt trong giờ này",
+      });
     }
     let newId;
-    db.exec('BEGIN');
+    db.exec("BEGIN");
     try {
       const updated = db
-        .prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL')
+        .prepare(
+          "UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL",
+        )
         .run(new Date().toISOString(), id);
       if (updated.changes === 0) {
-        db.exec('ROLLBACK');
-        return send(response, 404, {error: 'Không tìm thấy'});
+        db.exec("ROLLBACK");
+        return send(response, 404, { error: "Không tìm thấy" });
       }
       const inserted = db
-        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(existing.room_id, existing.owner, existing.title, existing.date, startTime, endTime);
+        .prepare(
+          "INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          existing.room_id,
+          existing.owner,
+          existing.title,
+          existing.date,
+          startTime,
+          endTime,
+        );
       newId = Number(inserted.lastInsertRowid);
-      db.exec('COMMIT');
+      db.exec("COMMIT");
     } catch (err) {
-      db.exec('ROLLBACK');
+      db.exec("ROLLBACK");
       throw err;
     }
     const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
-    return send(response, 200, {ok: true, booking});
+    return send(response, 200, { ok: true, booking });
   }
-  return send(response, 404, {error: 'Không tìm thấy'});
-}).listen(5191, () => console.log('API: http://localhost:5191'));
+  return send(response, 404, { error: "Không tìm thấy" });
+}).listen(5191, () => console.log("API: http://localhost:5191"));
